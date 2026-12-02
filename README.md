@@ -4,7 +4,7 @@
 
 Railway template for [cognee](https://github.com/topoteretes/cognee), the AI memory engine. It deploys:
 
-- `cognee-api`: the cognee backend, from the upstream image `cognee/cognee:1.6.8`
+- `cognee-api`: the cognee backend, from the upstream image `cognee/cognee:1.6.11`
 - `cognee-mcp`: the cognee MCP server in API mode, exposed publicly with Streamable HTTP at `/mcp`
 - `Postgres`: one managed Postgres with pgvector for relational, graph, and vector storage
 
@@ -70,8 +70,25 @@ Changing `EMBEDDING_MODEL` on a running deployment invalidates every stored vect
 
 ## Upgrading cognee
 
-Upgrade API and MCP together: API 1.6.8 and MCP `main-5870f15` were tested as a pair.
-The MCP source declares 1.6.8 but comes from a different commit than the API release tag.
+Upgrade API and MCP together: API 1.6.11 and MCP `main-c78a56f` were tested as a pair. Both are
+built from the v1.6.11 release commit, although the MCP package's own lockfile still pins the cognee
+library at 1.6.9 (its log says so); in API mode the MCP server sends every call to `cognee-api`.
+
+Moving from 1.6.8 to 1.6.11 runs three new migrations on the API's first start. Alembic adds a
+pipeline-run shards table. `postgres_graph_source_ref_tables` moves each graph node's and edge's
+source references out of array columns into `graph_node_source_ref` / `graph_edge_source_ref`
+tables, in batches; on a large graph this is the slow part of the first start.
+`reembed_local_default_embedding_model` does nothing here, because an embedding model is configured.
+New vector collections are stored as `halfvec`, which needs pgvector 0.7.0 or newer; existing
+collections keep their `vector` column. The template's `postgres-ssl:18` image ships a newer pgvector,
+but the extension version is fixed when it is created, so check an old database with
+`SELECT extversion FROM pg_extension WHERE extname = 'vector';` and run
+`ALTER EXTENSION vector UPDATE;` if it is below 0.7.0.
+
+A database last migrated by a cognee release before 1.5 whose Postgres graph has documents that
+several datasets share is refused by 1.6.11 before anything changes (the API logs which release to
+go through): deploy 1.6.10 first, let it migrate, then 1.6.11. Databases that already ran 1.5 or
+later, including every deployment of this template since 1.5.4, are not affected.
 
 The standard template uses Postgres for relational/graph data and pgvector for vectors, with
 3072-dimensional embeddings. **The Ladybug storage-format change is inapplicable to this layout**;
@@ -82,18 +99,22 @@ For re-ingestion or full rollback, also copy `/cognee-storage` out of the old AP
 no API volume by default. Replacing the API loses raw uploaded/text files while Postgres graph,
 vectors and metadata remain searchable. A database backup alone does not recover those raw files.
 
-**Image-only downgrade is not supported.** The 1.6.6 API fails against the upgraded schema with
-`Can't locate revision identified by 'e3f1a9c5b7d2'`. Rollback means restoring the untouched
+**Image-only downgrade is not supported.** An older API fails against an upgraded schema (the
+1.6.6 API against 1.6.8's with `Can't locate revision identified by 'e3f1a9c5b7d2'`; 1.6.11 moves
+the Alembic head to `3cb1c5e71f26`). Rollback means restoring the untouched
 pre-upgrade logical database backup, restoring the raw-file archive if needed, and running both
 old images; do not run invented reverse SQL migrations. Coordinate writes while taking/restoring
 the backup. The tested logical restore used `pg_restore --clean --if-exists` into a separate fresh
 test database, never a live database. See [CHANGELOG.md](CHANGELOG.md) for the rehearsal boundary.
 
-The populated Linux/amd64 rehearsal covered the actual Railway `postgres-ssl:18` source image,
-old/new API-mode MCP writes/queries, exact data/vector/schema preservation, TLS 1.3 with SSL-mode
-overrides unset, replacement, and logical backup/raw-file restoration with the old images.
-The LLM/3072-dimensional embedding provider was a controlled local stub; no paid provider, live
-production data or Railway deployment was tested.
+The 1.6.8 → 1.6.11 upgrade was rehearsed on Railway: a one-click deploy of the 1.6.8 template
+with seven datasets cognified (a document shared by two datasets, entities referenced from
+several documents), then both services moved to 1.6.11 on the same database. The migrations moved
+all 37 node and 36 edge source references into the new tables, datasets, documents and searches
+survived, and new documents cognified and were searchable through the API and MCP `recall`. The
+LLM and the 3072-dimensional embeddings came from an OpenAI-compatible stub service in the scratch
+project, not a paid provider. The 1.6.8 rehearsal before it also covered logical backup/raw-file
+restoration with the old images; that was not repeated for 1.6.11.
 
 ### Ingestion choices
 

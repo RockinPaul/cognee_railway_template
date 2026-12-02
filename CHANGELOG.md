@@ -1,5 +1,46 @@
 # Changelog
 
+## 2026-12-02 — cognee 1.6.11 and MCP main-c78a56f
+
+- Advances API 1.6.8 to 1.6.11 and MCP `main-5870f15` to `main-c78a56f`. The MCP build now comes from
+  the v1.6.11 release commit itself (its lockfile still pins the cognee library at 1.6.9, which only
+  matters outside API mode). Provider, embedding and storage defaults stay unchanged; no variable
+  was added, renamed or made required.
+- Three migrations run on the API's first start: Alembic `3cb1c5e71f26` (pipeline-run shards),
+  `postgres_graph_source_ref_tables` (graph source references move from array columns to their own
+  tables, batched) and `reembed_local_default_embedding_model` (a no-op here, since an embedding
+  model is configured).
+- New pgvector collections are stored as `halfvec`, which needs pgvector 0.7.0 or newer. Existing
+  collections keep their `vector` column and are read and searched as before.
+- Per-dataset Postgres pools are tighter (`max_overflow` 10, a 360 s wait for a free connection),
+  so a burst of concurrent writes fails sooner instead of opening many more connections.
+- 1.6.11 refuses, before changing anything, a database last migrated by a release before 1.5 whose
+  Postgres graph has documents shared by several datasets; such a database goes through 1.6.10 first.
+  Deployments made from this template since 1.5.4 are not affected.
+
+### Upgrading an existing deployment
+
+1. Take a logical backup of Postgres (and copy `/cognee-storage` out of the API container if you
+   need the raw files), as for 1.6.8: an older API cannot start on the new Alembic head.
+2. Check the pgvector extension version:
+   `SELECT extversion FROM pg_extension WHERE extname = 'vector';`. If it is below 0.7.0, run
+   `ALTER EXTENSION vector UPDATE;`, or cognee cannot create new collections.
+3. Redeploy `cognee-api` and `cognee-mcp` together from this repository's `main`. The API's first
+   start runs the migrations above; the source-reference move takes longer on a large graph.
+
+### Rehearsal scope
+
+On Railway, 2026-12-02: one-click deploy of the 1.6.8 template into a scratch project, with an
+OpenAI-compatible stub service standing in for the LLM and the 3072-dimensional embeddings. Seven
+datasets were added and cognified on 1.6.8 (11 documents, one shared by two datasets; 30 graph
+nodes, 32 edges, 37 node and 36 edge source references; pgvector 0.8.7). Both services were then
+connected to the update branch. The API logged `Running upgrade e3f1a9c5b7d2 -> 3cb1c5e71f26`,
+then `graph_node: ... 37 rows written` and `graph_edge: ... 36 rows written`; both healthchecks
+passed and `/health` reported `1.6.11`. Every dataset and document was still listed, per-entity
+reference counts were unchanged, CHUNKS and GRAPH_COMPLETION searches answered, MCP `recall`
+answered through the API, and a document added afterwards cognified into the new reference tables.
+Existing pgvector collections stayed `vector`. Rollback by backup restore was not repeated.
+
 ## 2026-11-17 — cognee 1.6.8 and MCP main-5870f15
 
 - Advances API 1.6.6 to 1.6.8 and MCP `main-df2b4fa` to `main-5870f15` together. These are tested
