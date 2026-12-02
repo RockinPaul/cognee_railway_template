@@ -3,8 +3,9 @@
 ## 2026-12-02 — cognee 1.6.11 and MCP main-c78a56f
 
 - Advances API 1.6.8 to 1.6.11 and MCP `main-5870f15` to `main-c78a56f`. The MCP build now comes from
-  the v1.6.11 release commit itself, so the pair shares one source. Provider, embedding and storage
-  defaults stay unchanged; no variable was added, renamed or made required.
+  the v1.6.11 release commit itself (its lockfile still pins the cognee library at 1.6.9, which only
+  matters outside API mode). Provider, embedding and storage defaults stay unchanged; no variable
+  was added, renamed or made required.
 - Three migrations run on the API's first start: Alembic `3cb1c5e71f26` (pipeline-run shards),
   `postgres_graph_source_ref_tables` (graph source references move from array columns to their own
   tables, batched) and `reembed_local_default_embedding_model` (a no-op here, since an embedding
@@ -26,6 +27,19 @@
    `ALTER EXTENSION vector UPDATE;`, or cognee cannot create new collections.
 3. Redeploy `cognee-api` and `cognee-mcp` together from this repository's `main`. The API's first
    start runs the migrations above; the source-reference move takes longer on a large graph.
+
+### Rehearsal scope
+
+On Railway, 2026-12-02: one-click deploy of the 1.6.8 template into a scratch project, with an
+OpenAI-compatible stub service standing in for the LLM and the 3072-dimensional embeddings. Seven
+datasets were added and cognified on 1.6.8 (11 documents, one shared by two datasets; 30 graph
+nodes, 32 edges, 37 node and 36 edge source references; pgvector 0.8.7). Both services were then
+connected to the update branch. The API logged `Running upgrade e3f1a9c5b7d2 -> 3cb1c5e71f26`,
+then `graph_node: ... 37 rows written` and `graph_edge: ... 36 rows written`; both healthchecks
+passed and `/health` reported `1.6.11`. Every dataset and document was still listed, per-entity
+reference counts were unchanged, CHUNKS and GRAPH_COMPLETION searches answered, MCP `recall`
+answered through the API, and a document added afterwards cognified into the new reference tables.
+Existing pgvector collections stayed `vector`. Rollback by backup restore was not repeated.
 
 ## 2026-11-17 — cognee 1.6.8 and MCP main-5870f15
 

@@ -71,7 +71,8 @@ Changing `EMBEDDING_MODEL` on a running deployment invalidates every stored vect
 ## Upgrading cognee
 
 Upgrade API and MCP together: API 1.6.11 and MCP `main-c78a56f` were tested as a pair. Both are
-built from the v1.6.11 release commit.
+built from the v1.6.11 release commit, although the MCP package's own lockfile still pins the cognee
+library at 1.6.9 (its log says so); in API mode the MCP server sends every call to `cognee-api`.
 
 Moving from 1.6.8 to 1.6.11 runs three new migrations on the API's first start. Alembic adds a
 pipeline-run shards table. `postgres_graph_source_ref_tables` moves each graph node's and edge's
@@ -106,11 +107,14 @@ old images; do not run invented reverse SQL migrations. Coordinate writes while 
 the backup. The tested logical restore used `pg_restore --clean --if-exists` into a separate fresh
 test database, never a live database. See [CHANGELOG.md](CHANGELOG.md) for the rehearsal boundary.
 
-The populated Linux/amd64 rehearsal covered the actual Railway `postgres-ssl:18` source image,
-old/new API-mode MCP writes/queries, exact data/vector/schema preservation, TLS 1.3 with SSL-mode
-overrides unset, replacement, and logical backup/raw-file restoration with the old images.
-The LLM/3072-dimensional embedding provider was a controlled local stub; no paid provider, live
-production data or Railway deployment was tested.
+The 1.6.8 → 1.6.11 upgrade was rehearsed on Railway: a one-click deploy of the 1.6.8 template
+with seven datasets cognified (a document shared by two datasets, entities referenced from
+several documents), then both services moved to 1.6.11 on the same database. The migrations moved
+all 37 node and 36 edge source references into the new tables, datasets, documents and searches
+survived, and new documents cognified and were searchable through the API and MCP `recall`. The
+LLM and the 3072-dimensional embeddings came from an OpenAI-compatible stub service in the scratch
+project, not a paid provider. The 1.6.8 rehearsal before it also covered logical backup/raw-file
+restoration with the old images; that was not repeated for 1.6.11.
 
 ### Ingestion choices
 

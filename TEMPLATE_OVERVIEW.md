@@ -64,7 +64,9 @@ re-ingestion or rollback, also archive `/cognee-storage` from the old API contai
 template has no API volume. Graph, vectors and metadata remain in Postgres, while raw files are
 lost on API replacement. The standard graph provider is Postgres, so the Ladybug format change
 does not apply. Image-only downgrade fails on a newer Alembic revision; rollback requires restoring
-the pre-upgrade database backup and old images, plus raw files when needed. See the
+the pre-upgrade database backup and old images, plus raw files when needed. Version 1.6.11 stores
+new vector collections as `halfvec` and needs pgvector 0.7.0 or newer; the README shows how to check
+an older database. See the
 [upgrade and rehearsal details](https://github.com/RockinPaul/cognee_railway_template/blob/main/CHANGELOG.md).
 
 Leave `ALLOW_HTTP_REQUESTS` and `ALLOW_DATABASE_INGESTION` unset unless deliberately enabling
@@ -74,10 +76,10 @@ URLs/databases; never put a credential-bearing DSN in it. Use the HTTP API's exp
 route for source ingestion. No ingestion opt-in, embedding change or storage-topology change is
 silently enabled by this update.
 
-The populated upgrade/replacement/rollback rehearsal used Linux/amd64 and the actual Railway
-PostgreSQL 18 SSL image, with old/new API-mode MCP queries and writes. Data/vector/schema identity
-and TLS connections were checked. Model/3072-dimensional embedding replies were supplied by a
-controlled local stub; no paid-provider or live Railway deployment verification is claimed.
+The 1.6.8 → 1.6.11 upgrade was rehearsed on Railway: a populated 1.6.8 deployment of this
+template moved to the new pair on the same database, its graph source references migrated in full,
+and its datasets, documents and searches survived, with new writes working through the API and MCP.
+Model and 3072-dimensional embedding replies came from a stub service; no paid provider was used.
 
 ## Why Deploy Cognee AI Memory Platform with MCP on Railway?
 
