@@ -2,7 +2,7 @@
 
 Cognee AI Memory Platform with MCP combines a Cognee backend, durable Postgres + pgvector storage,
 and an MCP service so AI tools can store, structure, and retrieve memory across sessions. The template
-runs API 1.6.8 with MCP `main-5870f15`, OpenRouter-backed models and Streamable HTTP. Its default
+runs API 1.6.11 with MCP `main-c78a56f`, OpenRouter-backed models and Streamable HTTP. Its default
 single-user MCP endpoint is public and unauthenticated: anyone who reaches it can read/write memory.
 Keep MCP private or protect it with an authenticated gateway before storing sensitive content.
 Backend API authentication and an MCP backend key do not authenticate MCP callers.
@@ -36,7 +36,7 @@ an OpenRouter API key, which embeddings reuse unless `EMBEDDING_API_KEY` is set 
 ### Implementation Details
 
 The template deploys:
-- `cognee-api` from the upstream image `cognee/cognee:1.6.8` with a `/health` healthcheck
+- `cognee-api` from the upstream image `cognee/cognee:1.6.11` with a `/health` healthcheck
 - `cognee-mcp` from the upstream `cognee/cognee-mcp` image in API mode, exposed publicly at `/mcp`
 - `Postgres` as the shared persistence layer for relational, graph, and vector data. Upstream cognee labels its Postgres graph adapter demo-grade and recommends a graph-native store such as Neo4j for heavy production workloads; this template favors one database over that.
 

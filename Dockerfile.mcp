@@ -1,6 +1,7 @@
 # Cognee MCP server for Railway, running in API mode against cognee-api.
-# main-<sha> selects an upstream MCP build; this build is tested against API 1.6.8.
-FROM cognee/cognee-mcp:main-5870f15
+# main-<sha> selects an upstream MCP build; c78a56f is the v1.6.11 release commit,
+# the same source as the API image, and is tested against API 1.6.11.
+FROM cognee/cognee-mcp:main-c78a56f
 
 # Railway injects PORT; the upstream entrypoint listens on HTTP_PORT.
 ENTRYPOINT ["sh", "-c", "export HTTP_PORT=${PORT:-8000}; exec /app/entrypoint.sh"]
