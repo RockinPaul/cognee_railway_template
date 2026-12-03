@@ -1,0 +1,39 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+# cognee-mcp has no login of its own: without this gate anyone who found the MCP URL could read and
+# write every memory through it. Caddy is the only listener on PORT; cognee-mcp runs on loopback
+# behind it, and every request except the health probe must carry
+# "Authorization: Bearer MCP_AUTH_TOKEN".
+:{$PORT:8080} {
+	# Railway's healthcheck. Open on purpose: cognee-mcp answers it with a constant {"status":"ok"},
+	# and it is proxied (not answered here) so a dead MCP server fails the check.
+	@health {
+		method GET HEAD
+		path /health
+	}
+	handle @health {
+		reverse_proxy 127.0.0.1:{$MCP_INTERNAL_PORT:8001}
+	}
+
+	# The entrypoint refuses to start unless the token is 32+ characters of [A-Za-z0-9_-], so it
+	# cannot contain the matcher's "*" wildcard or a quote.
+	@authorized header Authorization "Bearer {$MCP_AUTH_TOKEN}"
+	handle @authorized {
+		reverse_proxy 127.0.0.1:{$MCP_INTERNAL_PORT:8001} {
+			# The token stops here; cognee-mcp never sees it.
+			header_up -Authorization
+			# Streamable HTTP answers with SSE streams (POST and GET /mcp): send every event at once.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		header WWW-Authenticate `Bearer realm="cognee-mcp"`
+		header Content-Type application/json
+		respond `{"error":"missing or invalid bearer token"}` 401
+	}
+}
