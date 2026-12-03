@@ -10,8 +10,8 @@ set -euo pipefail
 token="${MCP_AUTH_TOKEN:-}"
 if [ "${#token}" -lt 32 ]; then
   echo "MCP_AUTH_TOKEN is empty or shorter than 32 characters; refusing to serve MCP without" >&2
-  echo "  authentication. The template generates one; on an older deployment set it on cognee-mcp" >&2
-  echo "  (for example \${{secret(48)}}) and redeploy." >&2
+  echo "  authentication. The template generates one; on an older deployment add it to cognee-mcp" >&2
+  echo "  (32+ characters of A-Z a-z 0-9 _ -, e.g. the output of 'openssl rand -hex 32') and redeploy." >&2
   exit 1
 fi
 # Caddy's header matcher treats a leading or trailing "*" as a wildcard and a quote breaks the

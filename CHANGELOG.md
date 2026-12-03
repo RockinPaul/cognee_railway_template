@@ -1,5 +1,72 @@
 # Changelog
 
+## 2026-12-03 — MCP behind a bearer token; the API is private
+
+**Security fix.** Until now the MCP endpoint accepted anonymous calls and the API's public domain
+answered anonymous requests (`REQUIRE_AUTHENTICATION=false`): anyone who found either URL could read
+and write every memory, for example with `GET /api/v1/datasets` on the API domain or an MCP
+`recall`/`remember`.
+
+- `cognee-mcp` now runs Caddy 2.11.9 in front of the MCP server. Caddy is the only listener on
+  `PORT` and forwards a request only when it carries `Authorization: Bearer MCP_AUTH_TOKEN`
+  (exact match: the word `Bearer`, one space, the token); anything else gets 401. The MCP server
+  listens on `127.0.0.1:8001` and never receives the token. `GET /health` stays open for Railway's
+  healthcheck: the MCP server answers it with a constant `{"status":"ok"}`, and Caddy proxies it, so
+  a dead server still fails the check.
+- New variable `MCP_AUTH_TOKEN` on `cognee-mcp`, generated per deployment (`${{secret(48)}}`). The
+  entrypoint refuses to start if it is empty, shorter than 32 characters, or contains anything but
+  `A-Z a-z 0-9 _ -`, and keeps it out of every command line. If either process exits, the container
+  exits non-zero and Railway restarts it.
+- The template no longer gives `cognee-api` a public domain. `cognee-mcp` reaches it over the
+  private network as before (`API_URL`). If you need REST from outside Railway, add a domain **and**
+  set `REQUIRE_AUTHENTICATION=true` on `cognee-api`; see the README for the MCP backend credential
+  that then needs.
+- MCP clients must send the header. See the README for Claude Code, OpenCode and a `curl` check.
+
+### Upgrading an existing deployment
+
+Do these in order. The update only changes `cognee-mcp`; the API image is unchanged.
+
+1. **Before redeploying, add `MCP_AUTH_TOKEN` to `cognee-mcp`** (Variables → New Variable). Enter
+   `${{secret(48)}}`, which Railway replaces with a random 48-character value when it saves the
+   variable, or any 32+ characters of `A-Z a-z 0-9 _ -` such as the output of
+   `openssl rand -hex 32`. Without it the new MCP container refuses to start: the deployment fails
+   its healthcheck and Railway keeps the old, open one serving.
+2. **Redeploy `cognee-mcp` from this repository's `main`** (accept the template update, or redeploy
+   the service). From then on, clients without the header get 401.
+3. **Add the header to every MCP client**: `Authorization: Bearer YOUR-MCP-TOKEN`.
+4. **Delete `cognee-api`'s public domain** (`cognee-api` → Settings → Networking → delete the
+   `*.up.railway.app` domain). MCP keeps working; it never used that domain. Keep a domain only if
+   you also set `REQUIRE_AUTHENTICATION=true`.
+
+Stored memory is untouched: the gate sits in front of the same MCP server, API and database.
+
+### Rehearsal scope
+
+On Railway, 2026-12-03, in scratch projects only, with an OpenAI-compatible stub service for the LLM
+and 3072-dimensional embeddings:
+
+- **Upgrade path.** A one-click copy of the previous template (open MCP, public API domain) had a
+  memory written through MCP, and an anonymous `GET /api/v1/datasets` on its API domain listed it.
+  `MCP_AUTH_TOKEN` was then set and `cognee-mcp` switched to this change; the build log showed
+  `Starting Healthcheck` and `Healthcheck succeeded`. Anonymous, wrong-token, lowercase `bearer`,
+  token-without-scheme, token-in-query-string and token prefix/suffix requests all got 401, on
+  `POST`, `GET`, `DELETE` and `OPTIONS /mcp`, `/sse`, `/docs`, `POST /health` and path tricks such as
+  `/health/../mcp`. With the token: `initialize` 200 with an `Mcp-Session-Id`, `tools/list` (6 tools),
+  the `GET /mcp` SSE stream opened at once and stayed open, and a session id without the token got
+  401. The memory written before the switch was recalled, and a new `remember` → `recall` worked.
+  After deleting the API domain it answered Railway's 404 and the project had no other public
+  domain or TCP proxy.
+- **Fresh install.** A one-click copy of the updated template had no API domain and a generated
+  48-character `MCP_AUTH_TOKEN`; with this change as the first boot, its own token got 200, the
+  upgraded copy's token 401, and `recall` reached the private API.
+- **Missing token.** Redeploying the gated MCP without `MCP_AUTH_TOKEN` logged the refusal, failed
+  its healthcheck, and left the previous deployment serving. Setting the variable to
+  `${{secret(48)}}` stored a random 48-character value.
+- **Process checks.** In the running container the token appeared in no process's arguments, and the
+  MCP server's environment did not contain it; only Caddy listened on `8080`, the MCP server on
+  `127.0.0.1:8001`. Killing the MCP server made the container exit with status 137 and restart.
+
 ## 2026-12-02 — cognee 1.6.11 and MCP main-c78a56f
 
 - Advances API 1.6.8 to 1.6.11 and MCP `main-5870f15` to `main-c78a56f`. The MCP build now comes from
