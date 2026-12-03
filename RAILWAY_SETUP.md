@@ -12,7 +12,8 @@ Railway deprecated `railway.toml` / `railway.json` config. New services ignore t
 `cognee-api`
 - Source: `https://github.com/RockinPaul/cognee_railway_template`, branch `main`
 - Healthcheck path `/health`, timeout 240, restart `ON_FAILURE`
-- Public domain enabled
+- **No public domain** (removed from the definition on 2026-12-03 by change set `0a298795`,
+  `networking.serviceDomains` is `{}`). MCP reaches it at `API_URL` over the private network.
 - Variables: see the "Variables" table below
 
 `cognee-mcp`
@@ -20,7 +21,7 @@ Railway deprecated `railway.toml` / `railway.json` config. New services ignore t
 - Variable `RAILWAY_DOCKERFILE_PATH=Dockerfile.mcp` (required, otherwise Railway builds the API `Dockerfile`)
 - Healthcheck path `/health`, timeout 240
 - Public domain enabled, target port 8080
-- Variables: `PORT=8080`, `TRANSPORT_MODE=http`, `API_URL=http://${{cognee-api.RAILWAY_PRIVATE_DOMAIN}}:8080`, `MCP_DISABLE_DNS_REBINDING_PROTECTION=true`. With backend API-key auth, use optional `COGNEE_API_KEY` plus `COGNEE_API_AUTH_SCHEME=x-api-key`; avoid placing the key in the entrypoint's `API_TOKEN` CLI argument.
+- Variables: `PORT=8080`, `TRANSPORT_MODE=http`, `API_URL=http://${{cognee-api.RAILWAY_PRIVATE_DOMAIN}}:8080`, `MCP_DISABLE_DNS_REBINDING_PROTECTION=true`, `MCP_AUTH_TOKEN=${{secret(48)}}` (added 2026-12-03 by change set `0a298795`; the image refuses to start without 32+ characters). With backend API-key auth, use optional `COGNEE_API_KEY` plus `COGNEE_API_AUTH_SCHEME=x-api-key`; avoid placing the key in the entrypoint's `API_TOKEN` CLI argument.
 - Why the DNS-rebinding flag: Railway's healthcheck probes the container from an internal address whose `Host` header is not the public domain. With the check on, every probe gets HTTP 421 and the deploy fails. Railway's edge already routes only the configured domain to the service, so the check adds nothing here. `MCP_ALLOWED_HOSTS` is then unused and can be dropped.
 
 `Postgres`
@@ -29,9 +30,11 @@ Railway deprecated `railway.toml` / `railway.json` config. New services ignore t
   `PGDATA=/var/lib/postgresql/data/pgdata`; no explicit SSL-mode variables or URL query arguments.
   The source tag is mutable, so record the resolved image identity during an actual rollout.
 
-The documented default auth flags are false. Removing the API's public domain only makes that
-service private; it does not authenticate public MCP callers. An MCP backend credential is not an
-MCP transport guard. Restrict MCP exposure or configure an authenticated gateway separately.
+The documented default auth flags are false, so the API must stay private: anything that reaches
+it can read and write every dataset. The public MCP domain is guarded by the Caddy bearer gate in
+`Dockerfile.mcp` (`mcp/Caddyfile`, `mcp/entrypoint.sh`); an MCP backend credential is not a
+transport guard. Add `MCP_AUTH_TOKEN` to the definition before merging any change that needs it,
+or every new deployment fails to start.
 URL/database ingestion opt-ins belong on the API service and remain unset by default; see README.
 
 ### Variables for `cognee-api`
@@ -87,7 +90,7 @@ Then per service in the dashboard: `cognee-api` source = this repo on the branch
 
 Verify:
 
-- `https://<api-domain>/health` returns 200
-- `https://<mcp-domain>/health` returns 200
-- an MCP client connected to `https://<mcp-domain>/mcp` can run `remember` then `recall`
+- `cognee-api` has no public domain, and its deployment passed the `/health` healthcheck
+- `https://<mcp-domain>/health` returns 200, and `/mcp` returns 401 without the token
+- an MCP client connected to `https://<mcp-domain>/mcp` with `Authorization: Bearer <MCP_AUTH_TOKEN>` can run `remember` then `recall`
 - `railway logs -s cognee-api` shows `Database migrations done` and an `auth posture` line

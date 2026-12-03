@@ -4,17 +4,30 @@
 
 Railway template for [cognee](https://github.com/topoteretes/cognee), the AI memory engine. It deploys:
 
-- `cognee-api`: the cognee backend, from the upstream image `cognee/cognee:1.6.11`
-- `cognee-mcp`: the cognee MCP server in API mode, exposed publicly with Streamable HTTP at `/mcp`
+- `cognee-api`: the cognee backend, from the upstream image `cognee/cognee:1.6.11`. Private: it has no public domain.
+- `cognee-mcp`: the cognee MCP server in API mode, public with Streamable HTTP at `/mcp`, behind a bearer-token gate
 - `Postgres`: one managed Postgres with pgvector for relational, graph, and vector storage
 
-This repo holds only what Railway needs: two one-line Dockerfiles over the upstream images plus docs. Cognee itself is not vendored here.
+This repo holds only what Railway needs: thin Dockerfiles over the upstream images, the MCP gate (`mcp/`), and docs. Cognee itself is not vendored here.
 
 ## Connect an MCP client
 
-After deploy, open the `cognee-mcp` service, copy its public domain, and point your client at `/mcp`.
+After deploy, open the `cognee-mcp` service and copy two things:
 
-OpenCode:
+- its public domain: the endpoint is `https://YOUR-MCP-DOMAIN.up.railway.app/mcp`
+- Variables → `MCP_AUTH_TOKEN`: a 48-character token generated for your deployment
+
+Every request must carry the header `Authorization: Bearer YOUR-MCP-TOKEN` (the word `Bearer`, one
+space, then the token). Without it, or with a wrong token, the endpoint answers 401.
+
+Claude Code:
+
+```bash
+claude mcp add --transport http cognee https://YOUR-MCP-DOMAIN.up.railway.app/mcp \
+  --header "Authorization: Bearer YOUR-MCP-TOKEN"
+```
+
+OpenCode, reading the token from the `COGNEE_MCP_TOKEN` environment variable:
 
 ```json
 {
@@ -22,37 +35,64 @@ OpenCode:
   "mcp": {
     "cognee": {
       "type": "remote",
-      "url": "https://<cognee-mcp-domain>.up.railway.app/mcp",
-      "enabled": true
+      "url": "https://YOUR-MCP-DOMAIN.up.railway.app/mcp",
+      "enabled": true,
+      "headers": { "Authorization": "Bearer {env:COGNEE_MCP_TOKEN}" }
     }
   }
 }
 ```
 
-Claude Code:
+Other clients that speak Streamable HTTP take the same URL plus a headers map, usually
+`"headers": { "Authorization": "Bearer YOUR-MCP-TOKEN" }`. Check by hand:
 
 ```bash
-claude mcp add --transport http cognee https://<cognee-mcp-domain>.up.railway.app/mcp
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://YOUR-MCP-DOMAIN.up.railway.app/mcp \
+  -H "Authorization: Bearer $COGNEE_MCP_TOKEN" -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+# 200 with the token, 401 without it
 ```
 
-Prefer the legacy SSE transport? Set `TRANSPORT_MODE=sse` on `cognee-mcp` and use `/sse` instead.
+Prefer the legacy SSE transport? Set `TRANSPORT_MODE=sse` on `cognee-mcp` and use `/sse` instead,
+with the same header.
 
-**The MCP endpoint is public and unauthenticated by default** (single-user template,
-`REQUIRE_AUTHENTICATION=false`). Anyone who reaches it can read and write your memory. URL secrecy
-is not authentication: restrict MCP to a private network or put an authenticated gateway in front
-before storing sensitive data.
+### How the gate works
 
-**Backend authentication does not authenticate MCP callers.** With backend auth enabled, a
-configured MCP backend credential is delegated to anonymous MCP callers too; this was verified by
-an anonymous tool write/read against a private backend dataset. Keep that MCP endpoint private or
-protect its transport separately. For an API key, use `COGNEE_API_KEY` and
-`COGNEE_API_AUTH_SCHEME=x-api-key` on MCP; this keeps the key out of process arguments, unlike the
-entrypoint's `API_TOKEN` CLI argument. If using JWTs, also set a stable random
-`FASTAPI_USERS_JWT_SECRET` on the API so tokens remain valid across replacement.
+Caddy 2.11.9 runs inside the `cognee-mcp` container as the only listener on `PORT` (8080). It
+forwards a request to the MCP server only when the `Authorization` header is exactly
+`Bearer MCP_AUTH_TOKEN`, and strips the header first, so the MCP server never sees the token.
+The MCP server listens on `127.0.0.1:8001`, unreachable from outside the container. The one open
+path is `GET /health`, which the MCP server answers with a constant `{"status":"ok"}`; Railway's
+healthcheck uses it, and a dead MCP server fails it. Responses stream unbuffered, so Streamable
+HTTP's SSE replies, the `GET /mcp` stream and the `Mcp-Session-Id` header pass through unchanged.
+
+The entrypoint refuses to start if `MCP_AUTH_TOKEN` is empty, shorter than 32 characters, or
+contains anything other than `A-Z`, `a-z`, `0-9`, `_` and `-`; it passes the token to Caddy through
+the environment, never on a command line. If either process exits, the container exits non-zero
+and Railway restarts it.
+
+To rotate the token, change `MCP_AUTH_TOKEN` on `cognee-mcp` (for example to the output of
+`openssl rand -hex 32`), let it redeploy, and update every client.
+
+### The REST API is private
+
+`cognee-api` has no public domain: `cognee-mcp` reaches it over Railway's private network, and it
+runs with `REQUIRE_AUTHENTICATION=false`, so anything that can reach it can read and write every
+dataset. If you need REST from outside Railway, add a domain **and** set
+`REQUIRE_AUTHENTICATION=true` on `cognee-api` in the same change. MCP then needs a backend
+credential as well: use `COGNEE_API_KEY` and `COGNEE_API_AUTH_SCHEME=x-api-key` on `cognee-mcp`,
+which keeps the key out of process arguments, unlike the entrypoint's `API_TOKEN` CLI argument. If
+using JWTs, also set a stable random `FASTAPI_USERS_JWT_SECRET` on the API so tokens remain valid
+across replacement.
+
+**A backend credential does not authenticate MCP callers.** The MCP server hands its configured
+backend credential to whoever calls it; `MCP_AUTH_TOKEN` at the gate is what decides who that is.
 
 ## Variables you must provide
 
 - `LLM_API_KEY`: an OpenRouter key for the LLM.
+- `MCP_AUTH_TOKEN` on `cognee-mcp`: nothing to type, the template generates it (`${{secret(48)}}`). MCP clients send it as `Authorization: Bearer YOUR-MCP-TOKEN`.
 - `EMBEDDING_API_KEY`: defaults to `${{LLM_API_KEY}}` in the template. Override it only if embeddings use a different key. Do not leave it empty: with `LLM_PROVIDER=custom` cognee does not fall back to the LLM key, and ingestion fails with an embedding connection timeout.
 
 Defaults: LLM `openrouter/openai/gpt-4o-mini`, embeddings `openrouter/openai/text-embedding-3-large` with 3072 dimensions. Single-user mode: `ENABLE_BACKEND_ACCESS_CONTROL=false`, `REQUIRE_AUTHENTICATION=false`.
@@ -63,7 +103,7 @@ Changing `EMBEDDING_MODEL` on a running deployment invalidates every stored vect
 
 ## How it fits together
 
-- `cognee-mcp` reaches `cognee-api` over Railway private networking: `API_URL=http://cognee-api.railway.internal:8080`.
+- `cognee-mcp` reaches `cognee-api` over Railway private networking: `API_URL=http://cognee-api.railway.internal:8080`. Only `cognee-mcp` has a public domain.
 - Both services read every Postgres setting as `${{Postgres.*}}` references, so no credentials are typed in.
 - `GRAPH_DATABASE_PROVIDER=postgres` keeps the whole stack on one database. Upstream labels this adapter demo-grade and recommends a graph-native store such as Neo4j for production workloads.
 - There is no volume on `cognee-api`. Uploaded raw files live in the container and are lost on redeploy. Graph, vectors, and metadata persist in Postgres. If you add a volume at `/cognee-storage`, the image runs as uid 1000, so also set `RAILWAY_RUN_UID=0`.
@@ -134,7 +174,8 @@ it would become a document. SDK/direct-mode defaults are not evidence of API-mod
 ## Files
 
 - `Dockerfile`: `cognee-api` image
-- `Dockerfile.mcp`: `cognee-mcp` image, selected on that service by `RAILWAY_DOCKERFILE_PATH=Dockerfile.mcp`
+- `Dockerfile.mcp`: `cognee-mcp` image with the Caddy gate, selected on that service by `RAILWAY_DOCKERFILE_PATH=Dockerfile.mcp`
+- `mcp/Caddyfile`, `mcp/entrypoint.sh`: the bearer-token gate and the two-process entrypoint
 - `railway.toml`: legacy Config-as-Code kept for pre-deprecation deployers until 2026-12-01
 - `RAILWAY_SETUP.md`: how the Railway project and template are wired, for maintainers
 - `TEMPLATE_OVERVIEW.md`: the marketplace description

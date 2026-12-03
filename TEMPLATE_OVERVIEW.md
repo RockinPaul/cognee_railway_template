@@ -2,18 +2,20 @@
 
 Cognee AI Memory Platform with MCP combines a Cognee backend, durable Postgres + pgvector storage,
 and an MCP service so AI tools can store, structure, and retrieve memory across sessions. The template
-runs API 1.6.11 with MCP `main-c78a56f`, OpenRouter-backed models and Streamable HTTP. Its default
-single-user MCP endpoint is public and unauthenticated: anyone who reaches it can read/write memory.
-Keep MCP private or protect it with an authenticated gateway before storing sensitive content.
-Backend API authentication and an MCP backend key do not authenticate MCP callers.
+runs API 1.6.11 with MCP `main-c78a56f`, OpenRouter-backed models and Streamable HTTP. The MCP
+endpoint is the only public URL, and every MCP request must carry the header
+`Authorization: Bearer YOUR-MCP-TOKEN`; the token is `MCP_AUTH_TOKEN`, generated for each deployment
+on the `cognee-mcp` service. The backend API has no public domain and is reached only over Railway's
+private network.
 
 ## About Hosting Cognee AI Memory Platform with MCP
 
 Hosting this template deploys three connected services: `cognee-api` as the backend, `cognee-mcp`
-as the MCP layer, and PostgreSQL as the shared relational, graph, and vector store. The MCP service
-reaches the backend over private networking. Public exposure still needs the access boundary
-described above. The single-user stack supports ingestion, Cognify, search and MCP access; supply
-an OpenRouter API key, which embeddings reuse unless `EMBEDDING_API_KEY` is set separately.
+as the MCP layer, and PostgreSQL as the shared relational, graph, and vector store. Inside the MCP
+container, Caddy is the only public listener and rejects any request without the bearer token with
+401; the MCP server itself listens on loopback. The MCP service reaches the backend over private
+networking. The single-user stack supports ingestion, Cognify, search and MCP access; supply an
+OpenRouter API key, which embeddings reuse unless `EMBEDDING_API_KEY` is set separately.
 
 ## Common Use Cases
 
@@ -28,19 +30,25 @@ an OpenRouter API key, which embeddings reuse unless `EMBEDDING_API_KEY` is set 
 
 ### Deployment Dependencies
 
-- Cognee docs: https://docs.cognee.ai/
-- Cognee MCP quickstart: https://docs.cognee.ai/cognee-mcp/mcp-quickstart
-- Railway template docs: https://docs.railway.com/templates/create
-- OpenCode config schema: https://opencode.ai/config.json
+- [Cognee docs](https://docs.cognee.ai/)
+- [Cognee MCP quickstart](https://docs.cognee.ai/cognee-mcp/mcp-quickstart)
+- [Railway template docs](https://docs.railway.com/templates/create)
+- [OpenCode config schema](https://opencode.ai/config.json)
+- [Template repository and client setup](https://github.com/RockinPaul/cognee_railway_template)
 
 ### Implementation Details
 
 The template deploys:
-- `cognee-api` from the upstream image `cognee/cognee:1.6.11` with a `/health` healthcheck
-- `cognee-mcp` from the upstream `cognee/cognee-mcp` image in API mode, exposed publicly at `/mcp`
+- `cognee-api` from the upstream image `cognee/cognee:1.6.11` with a `/health` healthcheck, private
+  (no public domain, `REQUIRE_AUTHENTICATION=false`)
+- `cognee-mcp` from the upstream `cognee/cognee-mcp` image in API mode, public at `/mcp` behind a
+  Caddy 2.11.9 bearer-token gate; only `GET /health` (a constant `{"status":"ok"}`) is open, for
+  Railway's healthcheck. The server refuses to start if `MCP_AUTH_TOKEN` is shorter than 32
+  characters
 - `Postgres` as the shared persistence layer for relational, graph, and vector data. Upstream cognee labels its Postgres graph adapter demo-grade and recommends a graph-native store such as Neo4j for heavy production workloads; this template favors one database over that.
 
-Example OpenCode MCP configuration:
+Copy the token from `cognee-mcp` → Variables → `MCP_AUTH_TOKEN`. Example OpenCode MCP
+configuration, reading it from the `COGNEE_MCP_TOKEN` environment variable:
 
 ```json
 {
@@ -49,13 +57,23 @@ Example OpenCode MCP configuration:
     "cognee": {
       "type": "remote",
       "url": "https://YOUR-MCP-DOMAIN.up.railway.app/mcp",
-      "enabled": true
+      "enabled": true,
+      "headers": { "Authorization": "Bearer {env:COGNEE_MCP_TOKEN}" }
     }
   }
 }
 ```
 
-Claude Code: `claude mcp add --transport http cognee https://YOUR-MCP-DOMAIN.up.railway.app/mcp`
+Claude Code: `claude mcp add --transport http cognee https://YOUR-MCP-DOMAIN.up.railway.app/mcp --header "Authorization: Bearer YOUR-MCP-TOKEN"`
+
+Need the REST API from outside Railway? Add a domain to `cognee-api` **and** set
+`REQUIRE_AUTHENTICATION=true` on it in the same change; MCP then needs a backend credential too
+(see the README). A public API domain with authentication off exposes every dataset.
+
+**Upgrading an older deployment?** If `cognee-mcp` has no `MCP_AUTH_TOKEN` variable, its endpoint
+is open to anyone: set the variable before you redeploy it (without it the new MCP server refuses to
+start), then add the header to every MCP client. If `cognee-api` has a public domain, delete it.
+Steps are in the [changelog](https://github.com/RockinPaul/cognee_railway_template/blob/main/CHANGELOG.md).
 
 ### Upgrading the API/MCP pair
 

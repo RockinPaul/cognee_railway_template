@@ -1,0 +1,75 @@
+#!/bin/bash
+# Start cognee-mcp on loopback and Caddy in front of it with a bearer token, and supervise both.
+#
+# cognee-mcp has no authentication of its own, so its URL is as powerful as the whole memory store.
+# Caddy is the gate: it is the only listener on PORT, and it forwards a request only when it carries
+# "Authorization: Bearer $MCP_AUTH_TOKEN" (the health probe excepted, see the Caddyfile).
+set -euo pipefail
+
+# Fail closed: without a usable token the MCP endpoint would serve anyone.
+token="${MCP_AUTH_TOKEN:-}"
+if [ "${#token}" -lt 32 ]; then
+  echo "MCP_AUTH_TOKEN is empty or shorter than 32 characters; refusing to serve MCP without" >&2
+  echo "  authentication. The template generates one; on an older deployment add it to cognee-mcp" >&2
+  echo "  (32+ characters of A-Z a-z 0-9 _ -, e.g. the output of 'openssl rand -hex 32') and redeploy." >&2
+  exit 1
+fi
+# Caddy's header matcher treats a leading or trailing "*" as a wildcard and a quote breaks the
+# config, so allow only characters that are literal there. ${{secret(48)}} satisfies this.
+case "${token}" in
+  *[!A-Za-z0-9_-]*)
+    echo "MCP_AUTH_TOKEN may contain only A-Z, a-z, 0-9, '_' and '-'; refusing to start" >&2
+    exit 1
+    ;;
+esac
+unset token
+
+export PORT="${PORT:-8080}"
+export MCP_INTERNAL_PORT="${MCP_INTERNAL_PORT:-8001}"
+if [ "${MCP_INTERNAL_PORT}" = "${PORT}" ]; then
+  echo "MCP_INTERNAL_PORT must differ from PORT (${PORT}), which belongs to the gate" >&2
+  exit 1
+fi
+# The gate needs an HTTP transport behind it; stdio would leave Caddy answering 502.
+export TRANSPORT_MODE="${TRANSPORT_MODE:-http}"
+case "${TRANSPORT_MODE}" in
+  http|sse) ;;
+  *)
+    echo "TRANSPORT_MODE must be http or sse behind the gate, not '${TRANSPORT_MODE}'" >&2
+    exit 1
+    ;;
+esac
+
+# Caddy runs unprivileged with admin and automatic HTTPS off; give it a writable home anyway.
+export XDG_CONFIG_HOME=/tmp/caddy XDG_DATA_HOME=/tmp/caddy
+# A bad config fails the deploy here, not later.
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+
+# cognee-mcp: upstream's entrypoint, bound to loopback. Arguments given here come last and win over
+# its own --host 0.0.0.0 --port HTTP_PORT. It never receives the token.
+export HTTP_PORT="${MCP_INTERNAL_PORT}"
+env -u MCP_AUTH_TOKEN /app/entrypoint.sh --host 127.0.0.1 --port "${MCP_INTERNAL_PORT}" &
+MCP_PID=$!
+# Caddy reads the token from its environment ({$MCP_AUTH_TOKEN}), never from argv.
+caddy run --config /etc/caddy/Caddyfile --adapter caddyfile &
+CADDY_PID=$!
+echo "cognee-mcp: ${TRANSPORT_MODE} on 127.0.0.1:${MCP_INTERNAL_PORT}, bearer-token gate on [::]:${PORT}"
+
+shutdown() {
+  kill -TERM "${MCP_PID}" "${CADDY_PID}" 2>/dev/null || true
+  wait "${MCP_PID}" 2>/dev/null || true
+  wait "${CADDY_PID}" 2>/dev/null || true
+  exit 0
+}
+trap shutdown TERM INT
+
+# Either process exiting takes the container down so Railway restarts it, instead of a gate that
+# keeps answering 502 for a dead MCP server.
+set +e
+wait -n "${MCP_PID}" "${CADDY_PID}"
+status=$?
+echo "cognee-mcp: a supervised process exited (status ${status}); shutting down" >&2
+kill "${MCP_PID}" "${CADDY_PID}" 2>/dev/null || true
+# Never exit 0 here: the restart policy is ON_FAILURE, which does not restart a clean exit.
+if [ "${status}" -eq 0 ]; then status=1; fi
+exit "${status}"

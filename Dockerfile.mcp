@@ -1,7 +1,18 @@
-# Cognee MCP server for Railway, running in API mode against cognee-api.
+# Cognee MCP server for Railway, running in API mode against cognee-api, behind a bearer-token gate.
 # main-<sha> selects an upstream MCP build; c78a56f is the v1.6.11 release commit,
 # the same source as the API image, and is tested against API 1.6.11.
+FROM caddy:2.11.9-alpine AS caddy
+
 FROM cognee/cognee-mcp:main-c78a56f
 
-# Railway injects PORT; the upstream entrypoint listens on HTTP_PORT.
-ENTRYPOINT ["sh", "-c", "export HTTP_PORT=${PORT:-8000}; exec /app/entrypoint.sh"]
+# The gate: Caddy's static binary is the only listener on PORT and requires
+# "Authorization: Bearer $MCP_AUTH_TOKEN"; cognee-mcp listens on 127.0.0.1:8001 behind it.
+# The upstream image is Debian with bash, which the entrypoint needs for `wait -n`.
+COPY --from=caddy /usr/bin/caddy /usr/local/bin/caddy
+COPY mcp/Caddyfile /etc/caddy/Caddyfile
+COPY --chmod=755 mcp/entrypoint.sh /railway-entrypoint.sh
+
+ENV PORT=8080 \
+    MCP_INTERNAL_PORT=8001
+EXPOSE 8080
+ENTRYPOINT ["/railway-entrypoint.sh"]
