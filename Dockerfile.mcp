@@ -1,6 +1,8 @@
 # Cognee MCP server for Railway, running in API mode against cognee-api, behind a bearer-token gate.
-# main-<sha> selects an upstream MCP build; c78a56f is the v1.6.11 release commit,
-# the same source as the API image, and is tested against API 1.6.11.
+# main-<sha> selects an upstream MCP build; c78a56f is the v1.6.11 release commit (cognee-mcp 0.5.9),
+# tested against API 1.6.11 and 1.6.19. It is held there on purpose: from cognee-mcp 1.0.0 the http
+# transport answers only callers that present their own credential of the cognee API, which this
+# gate's single shared MCP_AUTH_TOKEN is not. See README, "Upgrading cognee".
 FROM caddy:2.11.9-alpine AS caddy
 
 FROM cognee/cognee-mcp:main-c78a56f

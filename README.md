@@ -4,7 +4,7 @@
 
 Railway template for [cognee](https://github.com/topoteretes/cognee), the AI memory engine. It deploys:
 
-- `cognee-api`: the cognee backend, from the upstream image `cognee/cognee:1.6.11`. Private: it has no public domain.
+- `cognee-api`: the cognee backend, from the upstream image `cognee/cognee:1.6.19`. Private: it has no public domain.
 - `cognee-mcp`: the cognee MCP server in API mode, public with Streamable HTTP at `/mcp`, behind a bearer-token gate
 - `Postgres`: one managed Postgres with pgvector for relational, graph, and vector storage
 
@@ -110,9 +110,26 @@ Changing `EMBEDDING_MODEL` on a running deployment invalidates every stored vect
 
 ## Upgrading cognee
 
-Upgrade API and MCP together: API 1.6.11 and MCP `main-c78a56f` were tested as a pair. Both are
-built from the v1.6.11 release commit, although the MCP package's own lockfile still pins the cognee
-library at 1.6.9 (its log says so); in API mode the MCP server sends every call to `cognee-api`.
+API 1.6.19 and MCP `main-c78a56f` (cognee-mcp 0.5.9, built from the v1.6.11 release commit) were
+tested as a pair; in API mode the MCP server sends every call to `cognee-api`.
+
+**The MCP build is held back on purpose.** From cognee-mcp 1.0.0 the http transport answers only
+callers that present their own credential of the cognee API (a login token or an API key) and
+checks it with the API on every request, also when the API has authentication off. This template's
+gate gives every client one shared `MCP_AUTH_TOKEN` and the API runs without accounts, so a newer
+MCP build would answer 401 to every client. Do not move the `cognee-mcp` tag past `main-c78a56f`
+until the template changes how clients authenticate.
+
+Moving from 1.6.11 to 1.6.19 runs three Alembic revisions (`3cb1c5e71f26` to `5c66d4335e22`) and
+five data migrations on the API's first start. `postgres_graph_kg_tables` converts the Postgres
+graph from the `graph_node` / `graph_edge` tables to the `kg_*` tables and then drops the old ones.
+`pgvector_bit_indexes` gives every vector collection a 1-bit HNSW index and drops its full-precision
+one. `remove_edge_text_vectors` deletes the `EdgeType_relationship_name` collection, which search no
+longer reads and which cannot be rebuilt without embedding every edge again.
+`drop_name_keyed_dlt_staging` and `drop_stale_chunk_evidence` tidy up staging and evidence rows.
+The migrations run before the server listens, so on a large database raise the service's
+healthcheck timeout (300 seconds by default) before redeploying. None of this can be undone by
+redeploying the old image.
 
 Moving from 1.6.8 to 1.6.11 runs three new migrations on the API's first start. Alembic adds a
 pipeline-run shards table. `postgres_graph_source_ref_tables` moves each graph node's and edge's
@@ -140,12 +157,20 @@ no API volume by default. Replacing the API loses raw uploaded/text files while 
 vectors and metadata remain searchable. A database backup alone does not recover those raw files.
 
 **Image-only downgrade is not supported.** An older API fails against an upgraded schema (the
-1.6.6 API against 1.6.8's with `Can't locate revision identified by 'e3f1a9c5b7d2'`; 1.6.11 moves
-the Alembic head to `3cb1c5e71f26`). Rollback means restoring the untouched
+1.6.6 API against 1.6.8's with `Can't locate revision identified by 'e3f1a9c5b7d2'`; 1.6.11 moved
+the Alembic head to `3cb1c5e71f26`, 1.6.19 to `5c66d4335e22`). Rollback means restoring the untouched
 pre-upgrade logical database backup, restoring the raw-file archive if needed, and running both
 old images; do not run invented reverse SQL migrations. Coordinate writes while taking/restoring
 the backup. The tested logical restore used `pg_restore --clean --if-exists` into a separate fresh
 test database, never a live database. See [CHANGELOG.md](CHANGELOG.md) for the rehearsal boundary.
+
+The 1.6.11 → 1.6.19 upgrade was rehearsed on Railway on 2026-12-27: a one-click deploy of the
+1.6.11 template with three datasets cognified (a document shared by two of them, one memory written
+through MCP `remember`), then both services moved to this release on the same database. The graph
+conversion reported 24 nodes and 37 edges; datasets, documents and CHUNKS and GRAPH_COMPLETION
+searches survived; and through the MCP gate `recall` found the old memory, `remember` wrote to a
+new and to an old dataset, and `forget` deleted a dataset. A second copy had its database emptied
+and booted 1.6.19 as a first install. The LLM and embeddings again came from a stub service.
 
 The 1.6.8 → 1.6.11 upgrade was rehearsed on Railway: a one-click deploy of the 1.6.8 template
 with seven datasets cognified (a document shared by two datasets, entities referenced from
