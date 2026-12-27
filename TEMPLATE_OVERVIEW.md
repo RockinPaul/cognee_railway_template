@@ -2,7 +2,7 @@
 
 Cognee AI Memory Platform with MCP combines a Cognee backend, durable Postgres + pgvector storage,
 and an MCP service so AI tools can store, structure, and retrieve memory across sessions. The template
-runs API 1.6.11 with MCP `main-c78a56f`, OpenRouter-backed models and Streamable HTTP. The MCP
+runs API 1.6.19 with MCP `main-c78a56f`, OpenRouter-backed models and Streamable HTTP. The MCP
 endpoint is the only public URL, and every MCP request must carry the header
 `Authorization: Bearer YOUR-MCP-TOKEN`; the token is `MCP_AUTH_TOKEN`, generated for each deployment
 on the `cognee-mcp` service. The backend API has no public domain and is reached only over Railway's
@@ -39,7 +39,7 @@ OpenRouter API key, which embeddings reuse unless `EMBEDDING_API_KEY` is set sep
 ### Implementation Details
 
 The template deploys:
-- `cognee-api` from the upstream image `cognee/cognee:1.6.11` with a `/health` healthcheck, private
+- `cognee-api` from the upstream image `cognee/cognee:1.6.19` with a `/health` healthcheck, private
   (no public domain, `REQUIRE_AUTHENTICATION=false`)
 - `cognee-mcp` from the upstream `cognee/cognee-mcp` image in API mode, public at `/mcp` behind a
   Caddy 2.11.9 bearer-token gate; only `GET /health` (a constant `{"status":"ok"}`) is open, for
@@ -84,7 +84,8 @@ lost on API replacement. The standard graph provider is Postgres, so the Ladybug
 does not apply. Image-only downgrade fails on a newer Alembic revision; rollback requires restoring
 the pre-upgrade database backup and old images, plus raw files when needed. Version 1.6.11 stores
 new vector collections as `halfvec` and needs pgvector 0.7.0 or newer; the README shows how to check
-an older database. See the
+an older database. Version 1.6.19 converts the Postgres graph to new tables and replaces the vector
+indexes on its first start; neither can be undone by redeploying the old image. See the
 [upgrade and rehearsal details](https://github.com/RockinPaul/cognee_railway_template/blob/main/CHANGELOG.md).
 
 Leave `ALLOW_HTTP_REQUESTS` and `ALLOW_DATABASE_INGESTION` unset unless deliberately enabling
@@ -94,10 +95,11 @@ URLs/databases; never put a credential-bearing DSN in it. Use the HTTP API's exp
 route for source ingestion. No ingestion opt-in, embedding change or storage-topology change is
 silently enabled by this update.
 
-The 1.6.8 → 1.6.11 upgrade was rehearsed on Railway: a populated 1.6.8 deployment of this
-template moved to the new pair on the same database, its graph source references migrated in full,
-and its datasets, documents and searches survived, with new writes working through the API and MCP.
-Model and 3072-dimensional embedding replies came from a stub service; no paid provider was used.
+The 1.6.11 → 1.6.19 upgrade was rehearsed on Railway: a populated 1.6.11 deployment of this
+template moved to the new API on the same database, its graph converted in full, and its datasets,
+documents and searches survived, with new writes working through the API and MCP. A first install
+on an empty database was checked too. Model and 3072-dimensional embedding replies came from a stub
+service; no paid provider was used.
 
 ## Why Deploy Cognee AI Memory Platform with MCP on Railway?
 

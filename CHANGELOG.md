@@ -1,5 +1,68 @@
 # Changelog
 
+## 2026-12-27 — cognee API 1.6.19; MCP stays at main-c78a56f
+
+- Advances the API from 1.6.11 to 1.6.19 (eight upstream releases). Provider, embedding and storage
+  defaults stay unchanged; no variable was added, renamed or made required.
+- **The MCP build does not move.** `cognee-mcp` stays at `main-c78a56f` (cognee-mcp 0.5.9). From
+  cognee-mcp 1.0.0 the http transport answers only callers that present their own credential of the
+  cognee API and checks it with the API on every request, also when the API has authentication off.
+  This template gives all clients one shared `MCP_AUTH_TOKEN` and runs the API without accounts, so
+  a newer MCP build would answer 401 to every client. MCP 0.5.9 was tested against API 1.6.19 (see
+  the rehearsal below).
+- Three Alembic revisions (`3cb1c5e71f26` to `5c66d4335e22`: a refresh-token table and two OMP
+  stores) and five data migrations run on the API's first start:
+  - `postgres_graph_kg_tables` converts the Postgres graph from `graph_node`, `graph_edge` and
+    their source-reference tables to the `kg_*` tables, then drops the old tables.
+  - `pgvector_bit_indexes` builds a 1-bit HNSW index for every vector collection and drops its
+    full-precision index. A search takes three times the wanted hits from the 1-bit index and
+    orders them by exact distance.
+  - `remove_edge_text_vectors` deletes the `EdgeType_relationship_name` collection, which search no
+    longer reads. It cannot be rebuilt without embedding every edge again.
+  - `drop_name_keyed_dlt_staging` hands dlt staging over to dataset ids, and
+    `drop_stale_chunk_evidence` deletes evidence rows for chunks the graph no longer holds. Both
+    had nothing to do in the rehearsal.
+- Security fixes in range: the web scraper connects only to addresses it has checked, Playwright
+  requests included (1.6.14); auth tokens and API keys are kept out of logs (1.6.16); a clone token
+  is kept out of error messages (1.6.13).
+- Chunks default to at most 2048 tokens (1.6.17) unless `DEFAULT_CHUNK_SIZE` is set; before, the
+  size came from the model's limits. Existing chunks are not cut again.
+- The 1.6.12 restriction on databases kept on object stores does not apply: this template keeps
+  everything in Postgres.
+
+### Upgrading an existing deployment
+
+1. Take a logical backup of Postgres (and copy `/cognee-storage` out of the API container if you
+   need the raw files). The graph conversion drops the old tables and an older API cannot start on
+   the new Alembic head, so a rollback is a restore.
+2. Redeploy `cognee-api` from this repository's `main`. `cognee-mcp` is unchanged; redeploying it is
+   harmless.
+3. The API's first start runs the migrations above before it listens. On a large database, raise
+   the service's healthcheck timeout (300 seconds by default) before redeploying, so the deployment
+   is not failed while the graph conversion and the index rebuild are still running.
+
+### Rehearsal scope
+
+On Railway, 2026-12-27, in scratch projects only, with an OpenAI-compatible stub service for the LLM
+and the 3072-dimensional embeddings:
+
+- **Upgrade path.** A one-click copy of the 1.6.11 template had two datasets added and cognified
+  through the API (three documents, one shared by both) and a memory written through MCP `remember`
+  into a third: 24 graph nodes, 37 edges, pgvector 0.8.7, eight full-precision HNSW indexes. Both
+  services were then connected to the update branch. The API logged the three Alembic upgrades and
+  all five data migrations (`Converted schema 'public': nodes 24, edges 37, node source refs 30,
+  edge source refs 42`), both healthchecks ran and passed, and `/health` reported `1.6.19`.
+  Afterwards the database held only `kg_*` graph tables, seven `*_vector_bit_hnsw` indexes and no
+  `EdgeType_relationship_name` table. All three datasets and their documents were listed, and
+  CHUNKS and GRAPH_COMPLETION searches answered from the old data. Through the MCP gate (anonymous
+  401, token 200, the same six tools) `recall` found the pre-upgrade memory, `remember` wrote to a
+  new dataset and to an old one, both were recalled, and `forget` deleted a dataset.
+- **Fresh install.** A second copy had its database dropped and recreated and the API redeployed at
+  this change. It logged `Fresh database: building the schema from the migration chain`, passed its
+  healthcheck, and MCP `remember` then `recall` and an API GRAPH_COMPLETION search worked. The
+  other copy's token got 401.
+- Rollback by backup restore was not repeated.
+
 ## 2026-12-03 — MCP behind a bearer token; the API is private
 
 **Security fix.** Until now the MCP endpoint accepted anonymous calls and the API's public domain
