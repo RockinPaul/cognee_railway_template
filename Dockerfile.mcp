@@ -1,17 +1,17 @@
 # Cognee MCP server for Railway, running in API mode against cognee-api, behind a bearer-token gate.
-# main-<sha> selects an upstream MCP build; c78a56f is the v1.6.11 release commit (cognee-mcp 0.5.9),
-# tested against API 1.6.11 and 1.6.19. It is held there on purpose: from cognee-mcp 1.0.0 the http
-# transport answers only callers that present their own credential of the cognee API, which this
-# gate's single shared MCP_AUTH_TOKEN is not. See README, "Upgrading cognee".
+# main-<sha> selects an upstream MCP build; 8cbd05c is the v1.6.19 release commit (cognee-mcp 1.0.1),
+# the same release as the API. From 1.0.0 the http transport answers only callers that present a
+# credential of the cognee API, so the gate sends one for them (mcp/api_key.py).
 FROM caddy:2.11.9-alpine AS caddy
 
-FROM cognee/cognee-mcp:main-c78a56f
+FROM cognee/cognee-mcp:main-8cbd05c
 
 # The gate: Caddy's static binary is the only listener on PORT and requires
 # "Authorization: Bearer $MCP_AUTH_TOKEN"; cognee-mcp listens on 127.0.0.1:8001 behind it.
 # The upstream image is Debian with bash, which the entrypoint needs for `wait -n`.
 COPY --from=caddy /usr/bin/caddy /usr/local/bin/caddy
 COPY mcp/Caddyfile /etc/caddy/Caddyfile
+COPY mcp/api_key.py /railway-api-key.py
 COPY --chmod=755 mcp/entrypoint.sh /railway-entrypoint.sh
 
 ENV PORT=8080 \
