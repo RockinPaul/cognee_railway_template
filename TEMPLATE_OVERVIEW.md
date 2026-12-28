@@ -2,7 +2,7 @@
 
 Cognee AI Memory Platform with MCP combines a Cognee backend, durable Postgres + pgvector storage,
 and an MCP service so AI tools can store, structure, and retrieve memory across sessions. The template
-runs API 1.6.19 with MCP `main-c78a56f`, OpenRouter-backed models and Streamable HTTP. The MCP
+runs API 1.6.19 with MCP 1.0.1, OpenRouter-backed models and Streamable HTTP. The MCP
 endpoint is the only public URL, and every MCP request must carry the header
 `Authorization: Bearer YOUR-MCP-TOKEN`; the token is `MCP_AUTH_TOKEN`, generated for each deployment
 on the `cognee-mcp` service. The backend API has no public domain and is reached only over Railway's
@@ -44,7 +44,8 @@ The template deploys:
 - `cognee-mcp` from the upstream `cognee/cognee-mcp` image in API mode, public at `/mcp` behind a
   Caddy 2.11.9 bearer-token gate; only `GET /health` (a constant `{"status":"ok"}`) is open, for
   Railway's healthcheck. The server refuses to start if `MCP_AUTH_TOKEN` is shorter than 32
-  characters
+  characters. cognee-mcp 1.0 also wants a cognee API credential; the gate creates one API key and
+  presents it, so clients need only the token
 - `Postgres` as the shared persistence layer for relational, graph, and vector data. Upstream cognee labels its Postgres graph adapter demo-grade and recommends a graph-native store such as Neo4j for heavy production workloads; this template favors one database over that.
 
 Copy the token from `cognee-mcp` → Variables → `MCP_AUTH_TOKEN`. Example OpenCode MCP
@@ -67,7 +68,7 @@ configuration, reading it from the `COGNEE_MCP_TOKEN` environment variable:
 Claude Code: `claude mcp add --transport http cognee https://YOUR-MCP-DOMAIN.up.railway.app/mcp --header "Authorization: Bearer YOUR-MCP-TOKEN"`
 
 Need the REST API from outside Railway? Add a domain to `cognee-api` **and** set
-`REQUIRE_AUTHENTICATION=true` on it in the same change; MCP then needs a backend credential too
+`REQUIRE_AUTHENTICATION=true` on it in the same change; then set `COGNEE_API_KEY` on `cognee-mcp`
 (see the README). A public API domain with authentication off exposes every dataset.
 
 **Upgrading an older deployment?** If `cognee-mcp` has no `MCP_AUTH_TOKEN` variable, its endpoint
@@ -76,6 +77,9 @@ start), then add the header to every MCP client. If `cognee-api` has a public do
 Steps are in the [changelog](https://github.com/RockinPaul/cognee_railway_template/blob/main/CHANGELOG.md).
 
 ### Upgrading the API/MCP pair
+
+From MCP 0.5.9 to 1.0.1 the endpoint and token stay the same, but tools choose datasets by UUID
+(`dataset_id`, `dataset_ids`) instead of by name; `list_datasets` shows the ids.
 
 Back up Postgres and retain the old image pair before updating. If raw files are needed for
 re-ingestion or rollback, also archive `/cognee-storage` from the old API container: the standard

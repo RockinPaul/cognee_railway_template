@@ -4,9 +4,8 @@
 	persist_config off
 }
 
-# cognee-mcp has no login of its own: without this gate anyone who found the MCP URL could read and
-# write every memory through it. Caddy is the only listener on PORT; cognee-mcp runs on loopback
-# behind it, and every request except the health probe must carry
+# The gate decides who may use the memory store: Caddy is the only listener on PORT, cognee-mcp runs
+# on loopback behind it, and every request except the health probe must carry
 # "Authorization: Bearer MCP_AUTH_TOKEN".
 :{$PORT:8080} {
 	# Railway's healthcheck. Open on purpose: cognee-mcp answers it with a constant {"status":"ok"},
@@ -16,7 +15,9 @@
 		path /health
 	}
 	handle @health {
-		reverse_proxy 127.0.0.1:{$MCP_INTERNAL_PORT:8001}
+		reverse_proxy 127.0.0.1:{$MCP_INTERNAL_PORT:8001} {
+			header_up Host {upstream_hostport}
+		}
 	}
 
 	# The entrypoint refuses to start unless the token is 32+ characters of [A-Za-z0-9_-], so it
@@ -24,8 +25,13 @@
 	@authorized header Authorization "Bearer {$MCP_AUTH_TOKEN}"
 	handle @authorized {
 		reverse_proxy 127.0.0.1:{$MCP_INTERNAL_PORT:8001} {
-			# The token stops here; cognee-mcp never sees it.
-			header_up -Authorization
+			# The token stops here. cognee-mcp gets a key of the cognee API instead, which it checks
+			# with the API on every request; the entrypoint created or found that key.
+			header_up Authorization "Bearer {env.GATE_API_KEY}"
+			# On loopback cognee-mcp accepts only a local Host and Origin (its DNS-rebinding guard).
+			# The token already keeps other sites' pages out.
+			header_up Host {upstream_hostport}
+			header_up -Origin
 			# Streamable HTTP answers with SSE streams (POST and GET /mcp): send every event at once.
 			flush_interval -1
 		}

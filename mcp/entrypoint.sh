@@ -1,9 +1,9 @@
 #!/bin/bash
 # Start cognee-mcp on loopback and Caddy in front of it with a bearer token, and supervise both.
 #
-# cognee-mcp has no authentication of its own, so its URL is as powerful as the whole memory store.
 # Caddy is the gate: it is the only listener on PORT, and it forwards a request only when it carries
-# "Authorization: Bearer $MCP_AUTH_TOKEN" (the health probe excepted, see the Caddyfile).
+# "Authorization: Bearer $MCP_AUTH_TOKEN" (the health probe excepted, see the Caddyfile). It then
+# replaces that token with a key of the cognee API, the only credential cognee-mcp accepts.
 set -euo pipefail
 
 # Fail closed: without a usable token the MCP endpoint would serve anyone.
@@ -42,6 +42,13 @@ esac
 
 # Caddy runs unprivileged with admin and automatic HTTPS off; give it a writable home anyway.
 export XDG_CONFIG_HOME=/tmp/caddy XDG_DATA_HOME=/tmp/caddy
+if [ -z "${API_URL:-}" ]; then
+  echo "API_URL is empty; set it to the private URL of cognee-api, http://cognee-api.railway.internal:8080" >&2
+  exit 1
+fi
+# How the gate's key is presented to the API; both cognee-mcp and the key step read it.
+export COGNEE_API_AUTH_SCHEME="${COGNEE_API_AUTH_SCHEME:-x-api-key}"
+
 # A bad config fails the deploy here, not later.
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 
@@ -50,7 +57,13 @@ caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 export HTTP_PORT="${MCP_INTERNAL_PORT}"
 env -u MCP_AUTH_TOKEN /app/entrypoint.sh --host 127.0.0.1 --port "${MCP_INTERNAL_PORT}" &
 MCP_PID=$!
-# Caddy reads the token from its environment ({$MCP_AUTH_TOKEN}), never from argv.
+
+# The key cognee-mcp accepts and checks with the API on every request. This waits for the API, so
+# the gate opens, and the healthcheck passes, only once the whole chain works.
+GATE_API_KEY="$(env -u MCP_AUTH_TOKEN python -I /railway-api-key.py)"
+export GATE_API_KEY
+
+# Caddy reads the token and the key from its environment, never from argv.
 caddy run --config /etc/caddy/Caddyfile --adapter caddyfile &
 CADDY_PID=$!
 echo "cognee-mcp: ${TRANSPORT_MODE} on 127.0.0.1:${MCP_INTERNAL_PORT}, bearer-token gate on [::]:${PORT}"

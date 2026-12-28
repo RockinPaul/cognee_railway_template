@@ -1,5 +1,48 @@
 # Changelog
 
+## 2026-12-28 — cognee-mcp 1.0.1 behind the same token
+
+- `cognee-mcp` moves from `main-c78a56f` (0.5.9) to `main-8cbd05c` (1.0.1), the same upstream release
+  as the API (1.6.19, unchanged). This ends the hold described in the 2026-12-27 entry.
+- cognee-mcp 1.0 answers only callers with a credential of the cognee API. The gate now replaces the
+  client's `MCP_AUTH_TOKEN` with an API key named `railway-mcp-gate`, which the entrypoint creates on
+  its first start for the API's default user and reads back afterwards. No new variable is needed.
+- `cognee-mcp` opens its port only after the API answers and accepts that key, so a green MCP
+  healthcheck now also proves the connection to the API.
+
+### Upgrading an existing deployment
+
+1. **Tool arguments change.** Datasets are chosen by UUID: `remember(dataset_id=…)` replaces
+   `dataset_name`, `recall`/`code_search(dataset_ids=…)` replace `datasets`, `forget(dataset_id=…)`
+   replaces `dataset`. Old arguments are refused with "Unexpected keyword argument"; calls without a
+   dataset are unaffected. `list_datasets` shows the ids. Update prompts and scripts that name one.
+2. Deployments older than 2026-12-27: upgrade `cognee-api` to 1.6.19 first and follow that entry.
+3. Redeploy `cognee-mcp` from this repository's `main`. Endpoint, token and client configuration stay.
+4. If you turned on `REQUIRE_AUTHENTICATION` on the API, set `COGNEE_API_KEY` on `cognee-mcp` before
+   redeploying. Without it the new container refuses to start and the old one keeps serving.
+
+To go back, redeploy the previous MCP build. The API key it leaves behind is unused and can be
+deleted (`GET` and `DELETE /api/v1/auth/api-keys`).
+
+### Rehearsal scope
+
+On Railway, 2026-12-28, in scratch projects only, with an OpenAI-compatible stub service for the LLM
+and the 3072-dimensional embeddings:
+
+- **Upgrade path.** A one-click copy of the previous template (API 1.6.19, MCP 0.5.9) had two datasets
+  cognified through the API and a memory written through MCP. Both services were then connected to
+  this change. The entrypoint logged the created key, both healthchecks passed, and `recall` retrieved the
+  old memory. `remember` wrote to the default dataset and, by UUID, to an old one.
+- **Fresh install.** `cognee-mcp` waited for the API's first start, created its key, and `remember`,
+  `recall`, `list_datasets` and `forget` worked.
+- **The gate**, on both copies: no token, a wrong token, lowercase `bearer`, and the API key itself in
+  place of the token all got 401; the token got 200.
+- **The key.** After another redeploy the same single key was reused. With the key deleted, MCP
+  answered 401 until the next restart created a new one. That restart ran `TRANSPORT_MODE=sse`, and
+  `/sse` answered 200 with the token and 401 without.
+- An API that requires authentication, a wrong `COGNEE_API_KEY`, hashed keys (`HASH_API_KEY=true`) and an
+  API that is still starting were checked against a fake API, not on Railway.
+
 ## 2026-12-27 — cognee API 1.6.19; MCP stays at main-c78a56f
 
 - Advances the API from 1.6.11 to 1.6.19 (eight upstream releases). Provider, embedding and storage
