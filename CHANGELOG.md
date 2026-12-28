@@ -15,7 +15,8 @@
 1. **Tool arguments change.** Datasets are chosen by UUID: `remember(dataset_id=…)` replaces
    `dataset_name`, `recall`/`code_search(dataset_ids=…)` replace `datasets`, `forget(dataset_id=…)`
    replaces `dataset`. Old arguments are refused with "Unexpected keyword argument"; calls without a
-   dataset are unaffected. `list_datasets` shows the ids. Update prompts and scripts that name one.
+   dataset are unaffected. `list_datasets` shows the ids. To start a new named dataset, call
+   `create_dataset` through `call_tool` first. Update prompts and scripts that name one.
 2. Deployments older than 2026-12-27: upgrade `cognee-api` to 1.6.19 first and follow that entry.
 3. Redeploy `cognee-mcp` from this repository's `main`. Endpoint, token and client configuration stay.
 4. If you turned on `REQUIRE_AUTHENTICATION` on the API, set `COGNEE_API_KEY` on `cognee-mcp` before
@@ -40,6 +41,10 @@ and the 3072-dimensional embeddings:
 - **The key.** After another redeploy the same single key was reused. With the key deleted, MCP
   answered 401 until the next restart created a new one. That restart ran `TRANSPORT_MODE=sse`, and
   `/sse` answered 200 with the token and 401 without.
+- **A 1.6.11 store in real use** was also upgraded, first on a copy, with its real models. All graph
+  nodes, edges and source references were converted, and a set of passage searches returned the same
+  results in the same order. Restoring the pre-upgrade database dump and running 1.6.11 on it again
+  worked as well.
 - An API that requires authentication, a wrong `COGNEE_API_KEY`, hashed keys (`HASH_API_KEY=true`) and an
   API that is still starting were checked against a fake API, not on Railway.
 
