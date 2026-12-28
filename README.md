@@ -61,7 +61,7 @@ with the same header.
 
 Caddy 2.11.9 runs inside the `cognee-mcp` container as the only listener on `PORT` (8080). It
 forwards a request to the MCP server only when the `Authorization` header is exactly
-`Bearer MCP_AUTH_TOKEN`, and strips the header first, so the MCP server never sees the token.
+`Bearer MCP_AUTH_TOKEN`, and replaces that token first, so the MCP server never sees it.
 The MCP server listens on `127.0.0.1:8001`, unreachable from outside the container. The one open
 path is `GET /health`, which the MCP server answers with a constant `{"status":"ok"}`; Railway's
 healthcheck uses it, and a dead MCP server fails it. Responses stream unbuffered, so Streamable
@@ -72,6 +72,12 @@ contains anything other than `A-Z`, `a-z`, `0-9`, `_` and `-`; it passes the tok
 the environment, never on a command line. If either process exits, the container exits non-zero
 and Railway restarts it.
 
+From 1.0.0 cognee-mcp answers only callers that present a credential of the cognee API, and checks
+it with the API on every request. The gate supplies one: on its first start the entrypoint creates an
+API key named `railway-mcp-gate` for the API's default user, which owns everything this template
+stores, and it reads the same key back on later starts. All MCP clients therefore act as that one
+user. If you delete the key, MCP answers 401 until `cognee-mcp` restarts and creates a new one.
+
 To rotate the token, change `MCP_AUTH_TOKEN` on `cognee-mcp` (for example to the output of
 `openssl rand -hex 32`), let it redeploy, and update every client.
 
@@ -80,14 +86,14 @@ To rotate the token, change `MCP_AUTH_TOKEN` on `cognee-mcp` (for example to the
 `cognee-api` has no public domain: `cognee-mcp` reaches it over Railway's private network, and it
 runs with `REQUIRE_AUTHENTICATION=false`, so anything that can reach it can read and write every
 dataset. If you need REST from outside Railway, add a domain **and** set
-`REQUIRE_AUTHENTICATION=true` on `cognee-api` in the same change. MCP then needs a backend
-credential as well: use `COGNEE_API_KEY` and `COGNEE_API_AUTH_SCHEME=x-api-key` on `cognee-mcp`,
-which keeps the key out of process arguments, unlike the entrypoint's `API_TOKEN` CLI argument. If
-using JWTs, also set a stable random `FASTAPI_USERS_JWT_SECRET` on the API so tokens remain valid
-across replacement.
+`REQUIRE_AUTHENTICATION=true` on `cognee-api` in the same change. The gate can then no longer create
+its own key: set `COGNEE_API_KEY` on `cognee-mcp` to an API key of the account MCP should act as.
+Without it `cognee-mcp` refuses to start and says so in its log. To use a login token instead, also
+set `COGNEE_API_AUTH_SCHEME=bearer`, and a stable random `FASTAPI_USERS_JWT_SECRET` on the API so
+tokens stay valid across replacement.
 
-**A backend credential does not authenticate MCP callers.** The MCP server hands its configured
-backend credential to whoever calls it; `MCP_AUTH_TOKEN` at the gate is what decides who that is.
+**The API key does not authenticate MCP callers.** The gate presents it for everyone it lets
+through; `MCP_AUTH_TOKEN` is what decides who that is.
 
 ## Variables you must provide
 
@@ -110,15 +116,20 @@ Changing `EMBEDDING_MODEL` on a running deployment invalidates every stored vect
 
 ## Upgrading cognee
 
-API 1.6.19 and MCP `main-c78a56f` (cognee-mcp 0.5.9, built from the v1.6.11 release commit) were
+API 1.6.19 and MCP `main-8cbd05c` (cognee-mcp 1.0.1, built from the v1.6.19 release commit) were
 tested as a pair; in API mode the MCP server sends every call to `cognee-api`.
 
-**The MCP build is held back on purpose.** From cognee-mcp 1.0.0 the http transport answers only
-callers that present their own credential of the cognee API (a login token or an API key) and
-checks it with the API on every request, also when the API has authentication off. This template's
-gate gives every client one shared `MCP_AUTH_TOKEN` and the API runs without accounts, so a newer
-MCP build would answer 401 to every client. Do not move the `cognee-mcp` tag past `main-c78a56f`
-until the template changes how clients authenticate.
+**Moving from cognee-mcp 0.5.9 to 1.0.1.** Endpoint, `MCP_AUTH_TOKEN` and client headers stay the
+same, and stored memory is untouched. What changes for MCP clients are the tool arguments:
+
+- Datasets are chosen by UUID, not by name. `remember` takes `dataset_id` instead of `dataset_name`,
+  `recall` and `code_search` take `dataset_ids` instead of `datasets`, and `forget` takes `dataset_id`
+  instead of `dataset`. A call with an old argument fails with "Unexpected keyword argument". The new
+  `list_datasets` tool shows the ids. Calls without a dataset work as before.
+- New tools: `list_datasets`, `improve`, `create_session` and `remember_turn`.
+
+Update saved prompts, agent instructions and scripts that name a dataset. If you redeploy both
+services, let `cognee-api` finish first: `cognee-mcp` answers only once the API is up.
 
 Moving from 1.6.11 to 1.6.19 runs three Alembic revisions (`3cb1c5e71f26` to `5c66d4335e22`) and
 five data migrations on the API's first start. `postgres_graph_kg_tables` converts the Postgres
@@ -200,7 +211,7 @@ it would become a document. SDK/direct-mode defaults are not evidence of API-mod
 
 - `Dockerfile`: `cognee-api` image
 - `Dockerfile.mcp`: `cognee-mcp` image with the Caddy gate, selected on that service by `RAILWAY_DOCKERFILE_PATH=Dockerfile.mcp`
-- `mcp/Caddyfile`, `mcp/entrypoint.sh`: the bearer-token gate and the two-process entrypoint
+- `mcp/Caddyfile`, `mcp/entrypoint.sh`, `mcp/api_key.py`: the bearer-token gate, the two-process entrypoint, and the API key the gate presents
 - `railway.toml`: legacy Config-as-Code kept for pre-deprecation deployers until 2026-12-01
 - `RAILWAY_SETUP.md`: how the Railway project and template are wired, for maintainers
 - `TEMPLATE_OVERVIEW.md`: the marketplace description

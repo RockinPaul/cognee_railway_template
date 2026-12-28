@@ -42,15 +42,12 @@ esac
 
 # Caddy runs unprivileged with admin and automatic HTTPS off; give it a writable home anyway.
 export XDG_CONFIG_HOME=/tmp/caddy XDG_DATA_HOME=/tmp/caddy
-# The key cognee-mcp accepts and checks with the API on every request. Waits for the API to come up.
-export API_URL="${API_URL:-}"
-if [ -z "${API_URL}" ]; then
+if [ -z "${API_URL:-}" ]; then
   echo "API_URL is empty; set it to the private URL of cognee-api, http://cognee-api.railway.internal:8080" >&2
   exit 1
 fi
+# How the gate's key is presented to the API; both cognee-mcp and the key step read it.
 export COGNEE_API_AUTH_SCHEME="${COGNEE_API_AUTH_SCHEME:-x-api-key}"
-GATE_API_KEY="$(env -u MCP_AUTH_TOKEN python -I /railway-api-key.py)"
-export GATE_API_KEY
 
 # A bad config fails the deploy here, not later.
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
@@ -58,8 +55,14 @@ caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 # cognee-mcp: upstream's entrypoint, bound to loopback. Arguments given here come last and win over
 # its own --host 0.0.0.0 --port HTTP_PORT. It never receives the token.
 export HTTP_PORT="${MCP_INTERNAL_PORT}"
-env -u MCP_AUTH_TOKEN -u GATE_API_KEY /app/entrypoint.sh --host 127.0.0.1 --port "${MCP_INTERNAL_PORT}" &
+env -u MCP_AUTH_TOKEN /app/entrypoint.sh --host 127.0.0.1 --port "${MCP_INTERNAL_PORT}" &
 MCP_PID=$!
+
+# The key cognee-mcp accepts and checks with the API on every request. This waits for the API, so
+# the gate opens, and the healthcheck passes, only once the whole chain works.
+GATE_API_KEY="$(env -u MCP_AUTH_TOKEN python -I /railway-api-key.py)"
+export GATE_API_KEY
+
 # Caddy reads the token and the key from its environment, never from argv.
 caddy run --config /etc/caddy/Caddyfile --adapter caddyfile &
 CADDY_PID=$!
