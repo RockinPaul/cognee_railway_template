@@ -19,7 +19,7 @@ Railway deprecated `railway.toml` / `railway.json` config. New services ignore t
 `cognee-mcp`
 - Source: same repo, branch `main`
 - Variable `RAILWAY_DOCKERFILE_PATH=Dockerfile.mcp` (required, otherwise Railway builds the API `Dockerfile`)
-- Healthcheck path `/health`, timeout 240
+- Healthcheck path `/health`, timeout 600 (since 2026-12-28; it waits for the API's first start)
 - Public domain enabled, target port 8080
 - Variables: `PORT=8080`, `TRANSPORT_MODE=http`, `API_URL=http://${{cognee-api.RAILWAY_PRIVATE_DOMAIN}}:8080`, `MCP_DISABLE_DNS_REBINDING_PROTECTION=true`, `MCP_AUTH_TOKEN=${{secret(48)}}` (added 2026-12-03 by change set `0a298795`; the image refuses to start without 32+ characters). The entrypoint creates and reuses the API key `railway-mcp-gate` on the API; set the optional `COGNEE_API_KEY` only when the API requires authentication (`COGNEE_API_AUTH_SCHEME` defaults to `x-api-key`).
 - Why the DNS-rebinding flag: Railway's healthcheck probes the container from an internal address whose `Host` header is not the public domain. With the check on, every probe gets HTTP 421 and the deploy fails. Railway's edge already routes only the configured domain to the service, so the check adds nothing here. `MCP_ALLOWED_HOSTS` is then unused and can be dropped.

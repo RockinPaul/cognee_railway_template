@@ -126,6 +126,8 @@ same, and stored memory is untouched. What changes for MCP clients are the tool 
   `recall` and `code_search` take `dataset_ids` instead of `datasets`, and `forget` takes `dataset_id`
   instead of `dataset`. A call with an old argument fails with "Unexpected keyword argument". The new
   `list_datasets` tool shows the ids. Calls without a dataset work as before.
+- `remember` no longer creates a dataset from a name. Call `create_dataset` through `call_tool`
+  (`{"name": "create_dataset", "arguments": {"name": "my_project"}}`) and pass the UUID it returns.
 - New tools: `list_datasets`, `improve`, `create_session` and `remember_turn`.
 
 Update saved prompts, agent instructions and scripts that name a dataset. If you redeploy both
